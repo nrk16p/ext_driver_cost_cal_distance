@@ -3,26 +3,50 @@ import pandas as pd
 from pymongo import MongoClient, UpdateOne
 
 # -----------------------
-# LOAD FROM MONGO
+# LOAD FROM MONGO (FIXED)
 # -----------------------
 def load_mongo_to_df(
     mongo_uri: str,
     db_name: str,
     collection_name: str,
-    query: dict = None
+    year: str,
+    month: str
 ):
     client = MongoClient(mongo_uri)
     db = client[db_name]
     collection = db[collection_name]
 
-    if query is None:
-        query = {}
+    # ✅ filter by month (IMPORTANT)
+    query = {"mmyy": f"{month}/{year}"}
 
-    cursor = collection.find(query)
+    print(f"🔍 Query: {query}")
+
+    # ✅ projection (reduce memory)
+    projection = {
+        "_id": 0,
+        "ออก LDT": 1,
+        "บริการ": 1,
+        "LDT": 1,
+        "ประเภทรถร่วม": 1,
+        "หัว": 1,
+        "หาง": 1,
+        "ระยะทางลูกค้า": 1,
+        "ตีเปล่า": 1,
+        "ระยะทางรถหนัก": 1,
+        "ขึ้นเขาหนัก": 1,
+        "ขึ้นเขาสูงหนัก": 1,
+        "สำรอง": 1,
+        "ระยะทางรถเบา": 1,
+        "ขึ้นเขาเบา": 1,
+        "ขึ้นเขาสูงเบา": 1
+    }
+
+    cursor = collection.find(query, projection)
+
     df = pd.DataFrame(list(cursor))
 
-    if "_id" in df.columns:
-        df["_id"] = df["_id"].astype(str)
+    if df.empty:
+        print("⚠️ No data found for this month")
 
     return df
 
@@ -31,47 +55,41 @@ def load_mongo_to_df(
 # MAIN
 # -----------------------
 mongo_uri = os.getenv("MONGO_URI")
+YEAR = os.getenv("YEAR")
+MONTH = os.getenv("MONTH")
 
 if not mongo_uri:
     raise ValueError("❌ MONGO_URI not set")
 
+if not YEAR or not MONTH:
+    raise ValueError("❌ YEAR / MONTH not set")
+
 df = load_mongo_to_df(
     mongo_uri=mongo_uri,
     db_name="atms",
-    collection_name="drivercost_tail"
+    collection_name="drivercost_tail",
+    year=YEAR,
+    month=MONTH
 )
 
 print("📊 Raw rows:", len(df))
 
-# -----------------------
-# SELECT COLUMNS (❌ removed เลขรถ)
-# -----------------------
-df = df[
-    [
-        'ออก LDT', 'บริการ', 'LDT', 'ประเภทรถร่วม',
-        'หัว', 'หาง', 'ระยะทางลูกค้า', 'ตีเปล่า',
-        'ระยะทางรถหนัก', 'ขึ้นเขาหนัก', 'ขึ้นเขาสูงหนัก',
-        'สำรอง', 'ระยะทางรถเบา', 'ขึ้นเขาเบา',
-        'ขึ้นเขาสูงเบา'
-    ]
-]
+if df.empty:
+    print("⚠️ Skip this month")
+    exit(0)
 
 # -----------------------
-# DATE (FIXED 🔥)
+# DATE
 # -----------------------
 df["ออก LDT"] = pd.to_datetime(
     df["ออก LDT"],
-    dayfirst=True,   # 👈 FIX (handle mixed format)
+    dayfirst=True,
     errors="coerce"
 )
 
 df["month_year"] = df["ออก LDT"].dt.strftime("%Y-%m")
 
-# ❗ remove bad dates (important)
 df = df.dropna(subset=["month_year"])
-
-print("📅 Months after parsing:")
-print(df["month_year"].value_counts().sort_index())
 
 # -----------------------
 # NUMERIC
@@ -93,7 +111,7 @@ df[sum_cols] = df[sum_cols].apply(
 ).fillna(0)
 
 # -----------------------
-# HEAD (no vehicle_no)
+# HEAD
 # -----------------------
 df_head = (
     df.dropna(subset=["หัว"])
@@ -110,7 +128,7 @@ df_head = df_head[
 df_head["type"] = "head"
 
 # -----------------------
-# TAIL (no vehicle_no)
+# TAIL
 # -----------------------
 df_tail = (
     df.dropna(subset=["หาง"])
