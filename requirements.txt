@@ -1,0 +1,6 @@
+pandas
+requests
+pymongo
+beautifulsoup4
+openpyxl
+urllib3
